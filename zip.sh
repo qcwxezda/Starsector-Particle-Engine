@@ -8,7 +8,9 @@ zip -r "${copy_dir}.zip" . \
   -x "*.gitignore" \
   -x "*.rcj" \
   -x "*.zip" \
+  -x "zip.sh" \
   -x ".git/*" \
+  -x ".github/*" \
   -x ".idea/*" \
   -x "screenshots/*" \
   -x "out/*"

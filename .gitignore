@@ -4,7 +4,6 @@ out/
 !**/src/test/**/out/
 .idea/
 *.iml
-javadoc/
 
 ### Eclipse ###
 .apt_generated

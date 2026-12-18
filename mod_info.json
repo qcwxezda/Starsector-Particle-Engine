@@ -2,7 +2,7 @@
   "id":"particleengine",
   "name":"Particle Engine",
   "author":"qcwxezda",
-  "version":{"major":0, "minor":10, "patch":2},
+  "version":{"major":0, "minor":10, "patch":3},
   "description":"Library used for generation of stateless, instanced particles. Requires OpenGL 4.3 + compatibility profile support.",
   "gameVersion": "0.98.5a-RC7",
   "utility": true,

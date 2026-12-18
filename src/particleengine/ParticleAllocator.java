@@ -2,19 +2,14 @@ package particleengine;
 
 import com.fs.starfarer.api.combat.ViewportAPI;
 import com.fs.starfarer.api.util.Pair;
-import org.apache.log4j.Logger;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.*;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.SortedSet;
 import java.util.TreeSet;
 
 class ParticleAllocator {
-    static final Logger logger = Logger.getLogger(ParticleAllocator.class);
-
     /** In number of floats. */
     private static final int INITIAL_BUFFER_SIZE = 4096, MAX_BUFFER_SIZE = 2 << 29 - 1;
     /**
@@ -108,36 +103,37 @@ class ParticleAllocator {
     }
 
     private void reallocateBuffer() {
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
-
-        long numBytes = (long) bufferPosition * Particles.FLOAT_SIZE;
-        ByteBuffer buffer = GL30.glMapBufferRange(
-                GL15.GL_ARRAY_BUFFER,
+        int tempVbo = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, vbo);
+        GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, tempVbo);
+        GL15.glBufferData(GL31.GL_COPY_WRITE_BUFFER, (long) bufferPosition * Particles.FLOAT_SIZE, GL15.GL_STREAM_DRAW);
+        GL31.glCopyBufferSubData(
+                GL31.GL_COPY_READ_BUFFER,
+                GL31.GL_COPY_WRITE_BUFFER,
                 0,
-                numBytes,
-                GL30.GL_MAP_READ_BIT | GL30.GL_MAP_WRITE_BIT,
-                null);
-        if (buffer == null) {
-            logger.error("Failed to map array buffer with error code: " + GL11.glGetError());
-            bufferPosition = 0;
+                0,
+                (long) bufferPosition * Particles.FLOAT_SIZE);
+
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) bufferSize * Particles.FLOAT_SIZE, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, tempVbo);
+        GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, vbo);
+        int newBufferPosition = 0;
+        for (AllocatedClusterData clusterData : allocatedClusters) {
+            GL31.glCopyBufferSubData(
+                    GL31.GL_COPY_READ_BUFFER,
+                    GL31.GL_COPY_WRITE_BUFFER,
+                    (long) clusterData.locationInBuffer * Particles.FLOAT_SIZE,
+                    (long) newBufferPosition * Particles.FLOAT_SIZE,
+                    (long) clusterData.sizeInFloats * Particles.FLOAT_SIZE);
+            clusterData.updateLocation(newBufferPosition);
+            newBufferPosition += clusterData.sizeInFloats;
         }
-        else {
-            buffer.order(ByteOrder.nativeOrder());
+        bufferPosition = newBufferPosition;
 
-            FloatBuffer fb1 = buffer.asFloatBuffer();
-            FloatBuffer fb2 = fb1.duplicate();
-
-            fb2.position(0);
-            for (AllocatedClusterData clusterData : allocatedClusters) {
-                fb1.limit(clusterData.locationInBuffer + clusterData.sizeInFloats);
-                fb1.position(clusterData.locationInBuffer);
-                clusterData.updateLocation(fb2.position());
-                fb2.put(fb1);
-            }
-            bufferPosition = fb2.position();
-        }
-
-        GL15.glUnmapBuffer(GL15.GL_ARRAY_BUFFER);
+        GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
+        GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
+        GL15.glDeleteBuffers(tempVbo);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
     }
 
@@ -150,11 +146,11 @@ class ParticleAllocator {
 
         FloatBuffer buffer = bufferAndLife.one;
 
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
         long requiredSize = bufferPosition + buffer.limit();
         int allocatedLocation = bufferPosition;
         // Current buffer is big enough to fit this emitter
         if (requiredSize <= bufferSize) {
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
             GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, (long) bufferPosition*Particles.FLOAT_SIZE, buffer);
         }
         // Current buffer is too small, we must create a new buffer
@@ -167,28 +163,38 @@ class ParticleAllocator {
 
             int newSize = Utils.nearestBiggerPowerOfTwo(requiredSize, INITIAL_BUFFER_SIZE, MAX_BUFFER_SIZE);
 
-            FloatBuffer newBuffer = BufferUtils.createFloatBuffer(newSize);
+            int tempVbo = 0;
             if (bufferPosition > 0) {
-                ByteBuffer existingBuffer = GL30.glMapBufferRange(
-                        GL15.GL_ARRAY_BUFFER,
+                tempVbo = GL15.glGenBuffers();
+                GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, vbo);
+                GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, tempVbo);
+                GL15.glBufferData(GL31.GL_COPY_WRITE_BUFFER, (long) bufferPosition * Particles.FLOAT_SIZE, GL15.GL_STREAM_DRAW);
+                GL31.glCopyBufferSubData(
+                        GL31.GL_COPY_READ_BUFFER,
+                        GL31.GL_COPY_WRITE_BUFFER,
                         0,
-                        (long) bufferPosition * Particles.FLOAT_SIZE,
-                        GL30.GL_MAP_READ_BIT | GL30.GL_MAP_WRITE_BIT,
-                        null);
-                if (existingBuffer == null) {
-                    logger.error("Failed to map array buffer with error code: " + GL11.glGetError());
-                }
-                else {
-                    existingBuffer.order(ByteOrder.nativeOrder());
-                    newBuffer.put(existingBuffer.asFloatBuffer());
-                }
-                GL15.glUnmapBuffer(GL15.GL_ARRAY_BUFFER);
+                        0,
+                        (long) bufferPosition * Particles.FLOAT_SIZE);
             }
-            newBuffer.put(buffer);
-            // Store the whole buffer
-            newBuffer.position(0);
-            newBuffer.limit(newBuffer.capacity());
-            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, newBuffer, GL15.GL_DYNAMIC_DRAW);
+
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) newSize * Particles.FLOAT_SIZE, GL15.GL_DYNAMIC_DRAW);
+            if (bufferPosition > 0) {
+                GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, tempVbo);
+                GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, vbo);
+                GL31.glCopyBufferSubData(
+                        GL31.GL_COPY_READ_BUFFER,
+                        GL31.GL_COPY_WRITE_BUFFER,
+                        0,
+                        0,
+                        (long) bufferPosition * Particles.FLOAT_SIZE);
+            }
+            GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, (long) bufferPosition * Particles.FLOAT_SIZE, buffer);
+            GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
+            if (tempVbo != 0) {
+                GL15.glDeleteBuffers(tempVbo);
+            }
             bufferSize = newSize;
         }
         bufferPosition = (int) requiredSize;

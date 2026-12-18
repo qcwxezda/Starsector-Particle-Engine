@@ -8,44 +8,84 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Read mod version
         id: version
-        shell: pwsh
+        shell: bash
         run: |
-          $metadata = Get-Content -Raw -Path 'mod_info.json' | ConvertFrom-Json
-          $version = '{0}.{1}.{2}' -f $metadata.version.major, $metadata.version.minor, $metadata.version.patch
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "Invalid mod version: $version"
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
+          version=$(node -e 'const v = require("./mod_info.json").version; console.log(`${v.major}.${v.minor}.${v.patch}`)')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid mod version: $version" >&2
+            exit 1
+          fi
+
+          project_name="$(basename "$PWD")"
+          release_notes=""
+          found_version=false
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            line="${line%$'\r'}"
+            if [[ "$found_version" == false ]]; then
+              if [[ "$line" == "$version" ]]; then
+                found_version=true
+              fi
+              continue
+            fi
+            if [[ "$line" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              break
+            fi
+            if [[ -n "$release_notes" ]]; then
+              release_notes+=$'\n'
+            fi
+            release_notes+="$line"
+          done < changelog.txt
+
+          if [[ "$found_version" == false ]]; then
+            echo "Version $version was not found as a standalone line in changelog.txt" >&2
+            exit 1
+          fi
+          while [[ "$release_notes" == $'\n'* ]]; do
+            release_notes="${release_notes#$'\n'}"
+          done
+          while [[ "$release_notes" == *$'\n' ]]; do
+            release_notes="${release_notes%$'\n'}"
+          done
+
+          delimiter="CHANGELOG_$(node -e 'console.log(require("crypto").randomUUID().replaceAll("-", ""))')"
+          {
+            printf 'version=%s\n' "$version"
+            printf 'project_name=%s\n' "$project_name"
+            printf 'release_notes<<%s\n' "$delimiter"
+            printf '%s\n' "$release_notes"
+            printf '%s\n' "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build release archive
         id: package
-        shell: pwsh
+        shell: bash
         run: |
-          $projectName = (Get-Item -LiteralPath .).Name
-          $archive = "$projectName.zip"
-          Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
-          & .\zip.bat
-          if ($LASTEXITCODE -ne 0) {
-            throw "zip.bat failed with exit code $LASTEXITCODE"
-          }
-          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
-            throw "Expected archive was not created: $archive"
-          }
-          "archive=$archive" >> $env:GITHUB_OUTPUT
+          project_name="$(basename "$PWD")"
+          archive="$project_name.zip"
+          rm -f -- "$archive"
+          if ! bash ./zip.sh; then
+            echo "zip.sh failed" >&2
+            exit 1
+          fi
+          if [[ ! -f "$archive" ]]; then
+            echo "Expected archive was not created: $archive" >&2
+            exit 1
+          fi
+          printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.version.outputs.version }}
-          name: ${{ steps.version.outputs.version }}
+          tag_name: v${{ steps.version.outputs.version }}
+          name: ${{ steps.version.outputs.project_name }}(${{ steps.version.outputs.version }})
           target_commitish: ${{ github.sha }}
+          body: ${{ steps.version.outputs.release_notes }}
           files: ${{ steps.package.outputs.archive }}
           fail_on_unmatched_files: true
-          generate_release_notes: true

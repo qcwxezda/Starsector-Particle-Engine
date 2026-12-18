@@ -12,6 +12,7 @@ import java.util.TreeSet;
 class ParticleAllocator {
     /** In number of floats. */
     private static final int INITIAL_BUFFER_SIZE = 4096, MAX_BUFFER_SIZE = 2 << 29 - 1;
+    private static final float COMPACTION_INTERVAL = 10f;
     /**
      * If the fraction of live particles in {@code combinedBuffer} is less than this number,
      * will reallocate the buffer.
@@ -35,6 +36,7 @@ class ParticleAllocator {
     private final SortedSet<AllocatedClusterData> allocatedClusters = new TreeSet<>();
     private AllocatedClusterData lastAllocated = null;
     private int particleCount = 0;
+    private float lastReallocationCampaignTime = 0f, lastReallocationCombatTime = 0f;
     protected final int vao, vbo;
     protected final ParticleType type;
 
@@ -97,7 +99,16 @@ class ParticleAllocator {
         }
 
         int particleCountInBuffer = bufferPosition / Particles.FLOATS_PER_PARTICLE;
-        if (particleCount < REFACTOR_FILL_FRACTION * particleCountInBuffer) {
+        Particles particles = Particles.getInstance();
+        if (particles == null) {
+            return;
+        }
+
+        if (particleCount < REFACTOR_FILL_FRACTION * particleCountInBuffer
+                && particles.currentCampaignTime - lastReallocationCampaignTime
+                + particles.currentCombatTime - lastReallocationCombatTime >= COMPACTION_INTERVAL) {
+            lastReallocationCampaignTime = particles.currentCampaignTime;
+            lastReallocationCombatTime = particles.currentCombatTime;
             reallocateBuffer();
         }
     }

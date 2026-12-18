@@ -1,5 +1,6 @@
 0.10.3
 - Replaced glMapBufferRange with glCopyBufferSubData. Possibly addresses an issue with Fast Rendering that I have never been able to reproduce.
+- Buffer compaction due to sparsity throttled to once per 10 seconds (per particle type).
 
 0.10.2
 - Version change to 0.98.5a.

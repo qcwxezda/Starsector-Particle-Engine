@@ -23,7 +23,7 @@ jobs:
             exit 1
           fi
 
-          project_name="$(basename "$PWD")"
+          project_name=$(node -e 'const name = require("./mod_info.json").name; if (typeof name !== "string" || name.trim() === "") process.exit(1); console.log(name)')
           release_notes=""
           found_version=false
           while IFS= read -r line || [[ -n "$line" ]]; do
@@ -67,10 +67,10 @@ jobs:
         id: package
         shell: bash
         run: |
-          project_name="$(basename "$PWD")"
+          project_name=$(node -e 'const name = require("./mod_info.json").name; if (typeof name !== "string" || name.trim() === "") process.exit(1); console.log(name)')
           archive="$project_name.zip"
           rm -f -- "$archive"
-          if ! bash ./zip.sh; then
+          if ! PROJECT_NAME="$project_name" bash ./zip.sh; then
             echo "zip.sh failed" >&2
             exit 1
           fi
